@@ -10,7 +10,14 @@
  * ΔCFS uses the same unclamping-positive normal stress as King, Stein & Lin (1994).
  */
 
-import { deltaCfsFromCompressionTensor, destinationPoint, haversineM } from "./physics.js";
+import {
+  coupledEnergyJ,
+  deltaCfsFromCompressionTensor,
+  destinationPoint,
+  haversineM,
+  impactorMassKg,
+  kineticEnergyJ,
+} from "./physics.js";
 
 export const GRAVITATIONAL_CONSTANT = 6.6743e-11;
 export const VACUUM_PERMEABILITY = 1.25663706212e-6;
@@ -448,13 +455,215 @@ export function retentionVerdict({
 }
 
 /**
- * Mechanical stirring from an impact-driven spin change, and the conductive
- * suppression from heating the top of the core.
+ * Shock temperature above this, in the outer core, is enough to stratify it.
+ * Convective temperature fluctuations in an iron core are much less than 1 K
+ * (Stevenson 1987, as used by Arkani-Hamed & Olson 2010). A shock jump of 1 K
+ * or more, hotter toward the core-mantle boundary, shuts convection off until
+ * that heat conducts away.
+ */
+export const STRATIFICATION_DELTA_T_K = 1;
+/**
+ * Share of the core-heating fraction that is buried under the stratified shell
+ * (deeper shock focusing, and a stand-in for a little iron delivered downward).
+ * The rest parks in the outer shell and stratifies it. 0.3 is an assumption.
+ * Monteux & Arkani-Hamed (2014) is the core-merging / deep-heating discussion.
+ */
+export const CORE_HEAT_DEEP_SHARE = 0.3;
+/**
+ * Arkani-Hamed & Olson (2010) find that Utopia-scale mantle shock heating cuts
+ * the global-mean CMB heat flux by 0.03–0.3%. 0.1% is the middle of that range,
+ * anchored below to a 500 km impactor at 10 km/s and 45° with a mantle-heating
+ * fraction of 0.1. Roberts et al. (2009) is the larger-impact end of the same
+ * idea. The fraction is capped so this sandbox cannot zero the flux.
+ */
+export const UTOPIA_MANTLE_FLUX_FRACTION = 0.001;
+export const UTOPIA_REFERENCE_MANTLE_FRACTION = 0.1;
+export const MANTLE_FLUX_FRACTION_CAP = 0.5;
+/** Magnetic diffusivity of liquid iron, 1/(μ0 σ) with σ ≈ 10^6 S/m. */
+export const MAGNETIC_DIFFUSIVITY_M2_S = 0.8;
+/** A dynamo needs a magnetic Reynolds number of this order. 50 is a round onset value, not a fit. */
+export const MAGNETIC_REYNOLDS_ONSET = 50;
+
+/** Coupled energy of the Utopia-scale anchor impact. See UTOPIA_MANTLE_FLUX_FRACTION. */
+export const UTOPIA_REFERENCE_COUPLED_J = coupledEnergyJ(
+  kineticEnergyJ(impactorMassKg(500_000, 3000), 10_000),
+  45,
+);
+
+/**
+ * Mantle blanketing and core shock heat for one impact.
+ *
+ * Mantle term: a fractional cut in the global-mean CMB flux, scaled from the
+ * Utopia anchor. It is small for basin-scale impacts (Arkani-Hamed & Olson 2010)
+ * and grows for larger ones (Roberts et al. 2009).
+ *
+ * Core term: `coreHeatFraction` of the coupled energy is split. The shell share
+ * heats a layer at the top of the core. If that layer jumps by at least 1 K,
+ * the core is stratified and thermal convection stops for the layer's diffusion
+ * time. The deep share is not part of that lid. After the lid is gone it can
+ * leave only by convection, which raises the CMB flux (the enhancing case).
+ * Fractions that sum to more than 1 are scaled down so the impact cannot
+ * deposit more than its coupled energy.
+ */
+export function impactThermalPulse({
+  coupledEnergyJ: coupledJ,
+  coreHeatFraction = 0,
+  mantleHeatFraction = 0,
+  deepShare = CORE_HEAT_DEEP_SHARE,
+  coreRadiusM,
+  coreDensity,
+  coreSpecificHeat,
+  coreConductivity,
+  heatedLayerM,
+}) {
+  let coreFraction = Math.max(0, coreHeatFraction || 0);
+  let mantleFraction = Math.max(0, mantleHeatFraction || 0);
+  const sum = coreFraction + mantleFraction;
+  const energyCapped = sum > 1;
+  if (energyCapped) {
+    coreFraction /= sum;
+    mantleFraction /= sum;
+  }
+  const energy = Math.max(coupledJ || 0, 0);
+  const coreEnergy = coreFraction * energy;
+  const share = Math.min(1, Math.max(0, deepShare));
+  const deepEnergy = share * coreEnergy;
+  const shellEnergy = (1 - share) * coreEnergy;
+  const outer = Math.max(coreRadiusM, 1);
+  const area = 4 * Math.PI * outer * outer;
+  const layer = Math.max(heatedLayerM, 1);
+  const kappa = coreConductivity / Math.max(coreDensity * coreSpecificHeat, 1e-6);
+  const diffusionS = (layer * layer) / Math.max(kappa, 1e-12);
+  const shellCapacity = Math.max(coreDensity * coreSpecificHeat * area * layer, 1);
+  const shellDeltaT = shellEnergy / shellCapacity;
+  const stratified = shellDeltaT >= STRATIFICATION_DELTA_T_K && shellEnergy > 0;
+  const qShell = diffusionS > 0 ? shellEnergy / (area * diffusionS) : 0;
+  const qDeep = diffusionS > 0 ? deepEnergy / (area * diffusionS) : 0;
+  const reference = Math.max(UTOPIA_REFERENCE_COUPLED_J, 1);
+  const mantleScale = mantleFraction / UTOPIA_REFERENCE_MANTLE_FRACTION;
+  const mantleFluxFraction = Math.min(
+    MANTLE_FLUX_FRACTION_CAP,
+    UTOPIA_MANTLE_FLUX_FRACTION * Math.max(0, mantleScale) * (energy / reference),
+  );
+  const year = 365.25 * 24 * 3600;
+  return {
+    energyCapped,
+    coreFraction,
+    mantleFraction,
+    shellEnergyJ: shellEnergy,
+    deepEnergyJ: deepEnergy,
+    shellDeltaTK: shellDeltaT,
+    stratified,
+    qShellWm2: qShell,
+    qDeepWm2: qDeep,
+    mantleFluxFraction: Number.isFinite(mantleFluxFraction) ? mantleFluxFraction : 0,
+    diffusionYears: diffusionS / year,
+    deltaT: shellDeltaT,
+  };
+}
+
+/**
+ * Which geodynamo, if any, this core runs.
+ *
+ * "background" is the steady heat budget. A stratified impact delays it until
+ * the hot lid diffuses; the onset is that delay, not zero.
+ * "fast-thermal" is the deep-core heat pulse, used when the background budget
+ * itself is below the adiabat and the pulse is what crosses.
+ * "fast-stir" is mechanical stirring (Le Bars et al. 2011).
+ * "slow" is the cold-slab flux after subduction.
+ * Stirring is reported on its own fields. If a thermal dynamo also runs, the
+ * pathway name is the thermal one, because that is the one that lasts.
+ */
+export function chooseGeodynamo({
+  includeImpact = false,
+  qBackgroundWm2,
+  qAdWm2,
+  mantleFluxFraction = 0,
+  stratified = false,
+  recoveryYears = 0,
+  qDeepWm2 = 0,
+  stirring = false,
+  spinDurationYears = 0,
+  subductionInitiates = false,
+  qSlabWm2 = 0,
+  slabOnsetYears = null,
+  slabDurationYears = null,
+}) {
+  const drop = Math.min(0.95, Math.max(0, mantleFluxFraction || 0));
+  const qBudget = qBackgroundWm2 * (1 - drop);
+  const qRecovery = qBudget + Math.max(0, qDeepWm2 || 0);
+  const budgetOn = qBudget > qAdWm2;
+  const recoveryOn = qRecovery > qAdWm2;
+  const slabOn = Boolean(subductionInitiates) && qBudget + Math.max(0, qSlabWm2 || 0) > qAdWm2;
+  const off = { on: false, pathway: "none", onsetYears: null, durationYears: null, qOperatingWm2: Math.max(0, qBudget) };
+
+  if (!includeImpact) {
+    if (qBackgroundWm2 > qAdWm2) {
+      return { on: true, pathway: "background", onsetYears: 0, durationYears: null, qOperatingWm2: qBackgroundWm2 };
+    }
+    return { ...off, qOperatingWm2: qBackgroundWm2 };
+  }
+  if (!stratified && budgetOn) {
+    return { on: true, pathway: "background", onsetYears: 0, durationYears: null, qOperatingWm2: qBudget };
+  }
+  if (stratified && recoveryOn && budgetOn) {
+    return {
+      on: true,
+      pathway: "background",
+      onsetYears: Math.max(0, recoveryYears || 0),
+      durationYears: null,
+      qOperatingWm2: qRecovery,
+    };
+  }
+  if (stratified && recoveryOn && !budgetOn) {
+    return {
+      on: true,
+      pathway: "fast-thermal",
+      onsetYears: Math.max(0, recoveryYears || 0),
+      durationYears: Math.max(0, recoveryYears || 0),
+      qOperatingWm2: qRecovery,
+    };
+  }
+  if (!stratified && !budgetOn && recoveryOn) {
+    return {
+      on: true,
+      pathway: "fast-thermal",
+      onsetYears: 0,
+      durationYears: Math.max(0, recoveryYears || 0),
+      qOperatingWm2: qRecovery,
+    };
+  }
+  if (stirring) {
+    return {
+      on: true,
+      pathway: "fast-stir",
+      onsetYears: 0,
+      durationYears: Math.max(0, spinDurationYears || 0),
+      qOperatingWm2: 0,
+    };
+  }
+  if (slabOn && slabOnsetYears != null) {
+    return {
+      on: true,
+      pathway: "slow",
+      onsetYears: Math.max(0, slabOnsetYears),
+      durationYears: slabDurationYears == null ? null : Math.max(0, slabDurationYears),
+      qOperatingWm2: qBudget + Math.max(0, qSlabWm2 || 0),
+    };
+  }
+  return off;
+}
+
+/**
+ * Mechanical stirring from an impact-driven spin change, and the core/mantle
+ * heat pulse from `impactThermalPulse`.
  *
  * Angular momentum delivered is coupling × m × v_tangential × R.
  * The core is left with ΔΩ = L / I_mantle. Stirring turns on when |ΔΩ| / Ω
- * exceeds the threshold. Core heating removes a heat flux
- * E_core / (area × diffusion time) while the hot lid diffuses.
+ * exceeds the threshold AND the magnetic Reynolds number of that differential
+ * rotation reaches MAGNETIC_REYNOLDS_ONSET. The threshold slider is the
+ * uncertain one. The Reynolds floor stops a threshold of zero from calling a
+ * pebble a dynamo.
  */
 export function coreDirectEffects({
   massKg,
@@ -474,13 +683,15 @@ export function coreDirectEffects({
   ohmicFraction,
   dipoleFraction,
   coreHeatFraction,
+  mantleHeatFraction = 0,
+  deepShare = CORE_HEAT_DEEP_SHARE,
   heatedLayerM,
   conductivity,
   specificHeat,
   temperatureK,
 }) {
   const tangential = velocityMs * Math.cos((Math.min(90, Math.max(0, angleDeg)) * Math.PI) / 180);
-  const angularMomentum = Math.max(0, spinCoupling) * massKg * tangential * planetRadiusM;
+  const angularMomentum = Math.max(0, spinCoupling) * (massKg || 0) * tangential * planetRadiusM;
   const inertiaPlanet = Math.max(moiFactor, 0.05) * planetMassKg * planetRadiusM ** 2;
   const outer = Math.max(coreRadiusM, 1);
   const inner = Math.min(Math.max(innerRadiusM, 0), outer * 0.95);
@@ -490,7 +701,9 @@ export function coreDirectEffects({
   const deltaOmega = angularMomentum / inertiaMantle;
   const omega = (2 * Math.PI) / Math.max(rotationPeriodS, 1);
   const ratio = Math.abs(deltaOmega) / omega;
-  const stirring = ratio >= threshold && ohmicFraction > 0;
+  const flowSpeed = Math.abs(deltaOmega) * outer;
+  const magneticReynolds = (flowSpeed * Math.max(outer - inner, 1)) / MAGNETIC_DIFFUSIVITY_M2_S;
+  const stirring = ratio >= threshold && magneticReynolds >= MAGNETIC_REYNOLDS_ONSET && ohmicFraction > 0;
   const kinetic = 0.5 * inertiaCore * deltaOmega ** 2;
   const volume = (4 / 3) * Math.PI * (outer ** 3 - inner ** 3);
   let moment = 0;
@@ -499,24 +712,33 @@ export function coreDirectEffects({
     const bField = Math.sqrt(2 * VACUUM_PERMEABILITY * Math.max(energyDensity, 0));
     moment = ((4 * Math.PI) / VACUUM_PERMEABILITY) * bField * outer ** 3 * Math.max(0, dipoleFraction);
   }
-  const kappa = conductivity / Math.max(coreDensity * specificHeat, 1e-6);
-  const layer = Math.max(heatedLayerM, 1);
-  const diffusionS = (layer * layer) / Math.max(kappa, 1e-12);
-  const area = 4 * Math.PI * outer ** 2;
-  const deposited = Math.max(0, coreHeatFraction) * Math.max(coupledEnergyJ, 0);
-  const suppressWm2 = diffusionS > 0 ? deposited / (area * diffusionS) : 0;
-  const deltaT = deposited / Math.max(coreDensity * specificHeat * area * layer, 1);
+  const pulse = impactThermalPulse({
+    coupledEnergyJ,
+    coreHeatFraction,
+    mantleHeatFraction,
+    deepShare,
+    coreRadiusM: outer,
+    coreDensity,
+    coreSpecificHeat: specificHeat,
+    coreConductivity: conductivity,
+    heatedLayerM,
+  });
   return {
     angularMomentum,
     deltaOmega,
     omega,
     spinRatio: ratio,
+    magneticReynolds,
     stirring,
     momentAm2: moment,
-    diffusionYears: diffusionS / (365.25 * 24 * 3600),
-    suppressWm2,
-    deltaT,
-    heated: deposited > 0 && temperatureK > 0,
+    diffusionYears: pulse.diffusionYears,
+    suppressWm2: pulse.qShellWm2,
+    deltaT: pulse.shellDeltaTK,
+    stratified: pulse.stratified,
+    qDeepWm2: pulse.qDeepWm2,
+    mantleFluxFraction: pulse.mantleFluxFraction,
+    heated: pulse.shellEnergyJ > 0 && temperatureK > 0,
+    energyCapped: pulse.energyCapped,
   };
 }
 
@@ -637,6 +859,7 @@ export function interpolateOffline(catalog, query) {
     available: true,
     interpolated: true,
     example: Boolean(catalog.example),
+    schema: catalog.schema || "",
     label: catalog.label || "",
     thresholdWarning,
     extrapolated: brackets.some((item) => item.extrapolated),

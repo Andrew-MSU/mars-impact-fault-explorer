@@ -8,6 +8,8 @@ import {
   boussinesq,
   coupledEnergyJ,
   deltaCfsFromCompressionTensor,
+  diskLoad,
+  excavationLoadModel,
   destinationPoint,
   dynamicStressPa,
   effectiveViscosityPaS,
@@ -475,4 +477,55 @@ test("brittle grid stops at the Moho when that is shallower than the BDT, and in
 test("shear modulus uses the rock-mass Young's modulus", () => {
   const mu = shearModulusPa(15e9, 0.25);
   assert.ok(Math.abs(mu - 15e9 / 2.5) < 1);
+});
+
+test("a disk load stays finite on axis and matches a point load far away", () => {
+  const pressure = 1e7;
+  const radius = 20_000;
+  const shallow = diskLoad({
+    pressurePa: pressure,
+    diskRadiusM: radius,
+    radiusM: 0,
+    depthM: radius / 10,
+    poisson: 0.25,
+  });
+  const point = boussinesq({
+    forceDownN: pressure * Math.PI * radius * radius,
+    radiusM: 0,
+    depthM: radius / 10,
+    poisson: 0.25,
+  });
+  assert.ok(shallow.sigmaZ > 0.5 * pressure && shallow.sigmaZ < 1.5 * pressure, `on-axis σz ${shallow.sigmaZ}`);
+  assert.ok(shallow.sigmaZ < point.sigmaZ / 5, "the disk is not the point-load singularity");
+
+  const farDepth = 8 * radius;
+  const far = diskLoad({
+    pressurePa: pressure,
+    diskRadiusM: radius,
+    radiusM: 6 * radius,
+    depthM: farDepth,
+    poisson: 0.25,
+  });
+  const farPoint = boussinesq({
+    forceDownN: pressure * Math.PI * radius * radius,
+    radiusM: 6 * radius,
+    depthM: farDepth,
+    poisson: 0.25,
+  });
+  assert.ok(Math.abs(far.sigmaZ - farPoint.sigmaZ) / Math.abs(farPoint.sigmaZ) < 0.15, `${far.sigmaZ} vs ${farPoint.sigmaZ}`);
+  assert.ok(Math.abs(far.sigmaR - farPoint.sigmaR) / Math.abs(farPoint.sigmaR) < 0.2, `${far.sigmaR} vs ${farPoint.sigmaR}`);
+});
+
+test("load validity is a point under 80 km, a basin through Utopia, and invalid past that", () => {
+  const small = excavationLoadModel(10_000, 50_000);
+  assert.equal(small.model, "point");
+  assert.equal(small.valid, true);
+  const basin = excavationLoadModel(300_000, 1_800_000);
+  assert.equal(basin.model, "basin");
+  assert.equal(basin.valid, true);
+  const hugeCrater = excavationLoadModel(400_000, 3_400_000);
+  assert.equal(hugeCrater.valid, false);
+  const hugeBody = excavationLoadModel(600_000, 2_000_000);
+  assert.equal(hugeBody.model, "basin");
+  assert.equal(hugeBody.valid, false);
 });

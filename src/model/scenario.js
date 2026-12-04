@@ -13,6 +13,8 @@ import {
   brittleDepthLimitM,
   boussinesq,
   coupledEnergyJ,
+  diskLoad,
+  excavationLoadModel,
   deltaCfsFromCompressionTensor,
   depthSampleZs,
   destinationPoint,
@@ -207,6 +209,8 @@ function sourceTerms(impact, material) {
   const finalD = finalCraterDiameterM(transient);
   const volume = transientCavityVolumeM3(transient);
   const forceDown = -impact.excavationFraction * material.density * volume * material.gravity;
+  const craterRadiusM = Math.max(finalD / 2, 1);
+  const load = excavationLoadModel(impact.diameterM, finalD);
   return {
     massKg: mass,
     kineticJ: kinetic,
@@ -218,6 +222,11 @@ function sourceTerms(impact, material) {
     finalM: finalD,
     volumeM3: volume,
     forceDownN: forceDown,
+    excavationPressurePa: forceDown / (Math.PI * craterRadiusM * craterRadiusM),
+    loadModel: load.model,
+    loadValid: load.valid,
+    loadLimit: load.limit,
+    loadReason: load.reason,
     durationS: Math.sqrt(Math.max(transient, 1) / material.gravity),
   };
 }
@@ -284,12 +293,20 @@ export function runImpact(grid, impact, material) {
     let segmentMax = -Infinity;
 
     for (const depth of segment.depths) {
-      const load = boussinesq({
-        forceDownN: source.forceDownN,
-        radiusM: evalR,
-        depthM: depth.z,
-        poisson: material.poisson,
-      });
+      const load = source.loadModel === "basin"
+        ? diskLoad({
+          pressurePa: source.excavationPressurePa,
+          diskRadiusM: Math.max(source.finalM / 2, 1),
+          radiusM: Math.max(distance, 0),
+          depthM: depth.z,
+          poisson: material.poisson,
+        })
+        : boussinesq({
+          forceDownN: source.forceDownN,
+          radiusM: evalR,
+          depthM: depth.z,
+          poisson: material.poisson,
+        });
       const tensor = tensorFromCylindrical({ ...load, east, north });
       const resolved = deltaCfsFromCompressionTensor(tensor, {
         dipDeg: segment.dipDeg,

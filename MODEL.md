@@ -201,8 +201,24 @@ surface radius \(D_\mathrm{fr}/2\)) is marked **excavated** rather than
 given a Coulomb result. Stresses that are still reported for context are
 evaluated at \(r = \max(r_\mathrm{horizontal}, D_\mathrm{fr}/2, 1\,\mathrm{km})\).
 
-This point load is not an Okada dislocation and it is not a flexural
-solution. It is the piece a later FEM should replace.
+This point load is the right shape only while the impactor is under 80 km.
+Above that, local mode replaces it with the same total force spread as a
+uniform pressure over the final-crater disk (a sum of Boussinesq patches,
+which is Love's disk load in the limit of a fine sum). On the axis the
+vertical stress stays finite. Far from the disk it matches the point load.
+Basin & Global uses a thin-shell cap of that same mean pressure instead,
+because a half-space load is not a global solution. The cap is the shape
+this model already uses for Hellas and Utopia. It is not cut off at the
+static-cutoff distance.
+
+The basin load stays inside the model while the final crater is no larger
+than Utopia (3300 km) and the impactor is under 600 km. A 100 km impactor
+at 10 km/s and 45° makes a crater of about 700 km. A 300 km impactor at the
+same speed and angle makes one of about 1830 km. Both are valid. A crater
+past Utopia, or an impactor of 600 km or more, still runs and is flagged.
+That size melts a large fraction of the mantle and can merge cores. It
+needs a hydrocode. The point load, the disk, and the cap are not an Okada
+dislocation. They are the piece a later FEM should replace.
 
 ## Dynamic stress
 
@@ -493,9 +509,11 @@ inside one of the three focus windows uses that window's value. A fault
 outside them uses the literature dips. A feature `dip_deg` or
 `dip_azimuth_deg` still wins. The file is
 USGS SIM 3292, simplified, with lines shorter than 50 km removed. Static
-stress is the same Boussinesq point load as local mode, cut off beyond the
-static-cutoff slider because a half-space point load is not a global
-solution. Dynamic stress uses the great-circle distance and is multiplied
+stress for an impactor under 80 km is the same Boussinesq point load as
+local mode, cut off beyond the static-cutoff slider because a half-space
+point load is not a global solution. At 80 km and above it is the
+excavation cap described in the crater section, and that cap is not cut
+off. Dynamic stress uses the great-circle distance and is multiplied
 by an antipodal Gaussian gain. The gain is an assumption. It is not a wave
 simulation.
 
@@ -624,18 +642,139 @@ convecting shell thickness, outer radius minus inner radius.
 
 Spin stirring uses a fraction of \(m v_\mathrm{tangential} R\). The core is
 left with \(\Delta\Omega = L / I_\mathrm{mantle}\). It turns on when
-\(\Delta\Omega/\Omega\) exceeds the threshold slider. The default 0.02 is
-an assumption, not a threshold from Le Bars et al. (2011); their criterion
-is an elliptical instability, not a 2% spin change. Inside an 80 km
-diameter cap the ratio stays near \(10^{-3}\) and cannot reach 0.02. Only
-impactors near the 400 km end of the slider, at high speed and a shallow
-angle, can cross it, and those impacts are flagged as outside the
-point-load model's validity. A fraction of the
-differential-rotation energy is put in the magnetic field. Core heating
-deposits a fraction of the coupled energy in a layer at the top of the core
-and subtracts \(E/(A t_\mathrm{diff})\) from the CMB flux for the diffusion
-time of that layer. The panel says when this suppression is what turns a
-thermal dynamo off.
+\(\Delta\Omega/\Omega\) exceeds the threshold slider **and** the magnetic
+Reynolds number of that differential rotation is at least 50. The Reynolds
+floor is \(U L / \eta\), with \(\eta = 0.8\,\mathrm{m}^2\mathrm{s}^{-1}\)
+(liquid iron, conductivity about \(10^6\,\mathrm{S\,m}^{-1}\)) and \(L\) the
+convecting shell thickness. It only matters for very small impacts. The
+default threshold 0.02 is an assumption, not a number from Le Bars et al.
+(2011). Their criterion is an elliptical instability, not a 2% spin change.
+A 300 km impactor at 10 km/s and 45° produces \(\Delta\Omega/\Omega \approx 5.6\times 10^{-4}\).
+Nothing inside the valid basin-load range reaches 0.02. The ratio is printed
+so the threshold can be moved on purpose.
+
+Core and mantle heating are separate fractions of the coupled energy. If
+they sum to more than 1 they are scaled down, so one impact cannot deposit
+more energy than it delivered.
+
+The mantle fraction (default 0.1) is a global-mean cut in CMB heat flux.
+Two papers disagree on the size of that cut for a Utopia-scale basin.
+Arkani-Hamed & Olson (2010) integrate the Utopia shock and get 0.03–0.3%
+of the pre-impact flux, too small to stop core convection. Roberts, Lillis
+& Manga (2009) find that basins wider than about 2500 km can lower the
+global CMB heat flow by 10–40% in a mantle-convection model, and that a
+drop of about 1% can kill a dynamo that was already subcritical. This
+sandbox follows the shock-integration result: a 0.1% cut (the middle of
+0.03–0.3%) is anchored to a 500 km impactor at 10 km/s and 45° with the
+default mantle fraction, and the cut scales with coupled energy. It is
+capped at half the background flux so a still larger body can matter when
+the core is close to the adiabat, which is the Roberts regime, without the
+fraction being able to zero the flux. The alternative, a 10–40% cut for
+every basin over 2500 km, is not what is coded. On the early-Mars budget
+used here (\(q_\mathrm{cmb}\) about 86 mW/m², \(q_\mathrm{ad}\) about 3)
+the mantle cut is a fraction of a percent at 300 km and does not flip the
+dynamo.
+
+The core-heating fraction (default 0.01) is split 70/30. Seventy percent
+heats a shell at the top of the core, of the heated-layer thickness. The
+temperature jump is that energy divided by the heat capacity of the shell.
+Convective temperature fluctuations in an iron core are much less than 1 K
+(Stevenson 1987, as used by Arkani-Hamed & Olson 2010), so a jump of 1 K or
+more is treated as stable stratification: temperature increases outward,
+thermal convection stops, and the thermal moment is zero until the shell's
+diffusion time \(L^2/\kappa\) has passed. With the default 100 km layer that
+time is about 42 million years on the 1650 km core (about 40 million years
+on the 1830 km core). Thirty percent is buried under that shell. It is a
+stand-in for deeper shock heating and for a little iron delivered downward
+(Monteux & Arkani-Hamed 2014). It does not stratify the core. After the lid
+is gone it can leave only by convection, so it adds
+\(E_\mathrm{deep}/(A t_\mathrm{diff})\) to the CMB flux. That is the
+enhancing case. While the lid is in place, conduction through it is not
+counted as a dynamo.
+
+A geodynamo is on, with one pathway, when any of these is true:
+
+- **background.** \(q_\mathrm{cmb}\) is above the adiabat and the impact did
+  not stratify the core. Onset is 0. If the impact did stratify the core and
+  the background budget is still above the adiabat after the lid diffuses,
+  the pathway is still background, and the onset is that diffusion time.
+- **fast-thermal.** The background budget is below the adiabat, and the deep
+  heat pulse is what crosses it. Onset is 0 if there is no lid, and the
+  diffusion time if there is one. Duration is that same diffusion time.
+- **fast-stir.** Stirring is on, and neither the background nor the deep
+  pulse produces a thermal dynamo. Onset is 0. Duration is the stirring
+  duration. If a thermal dynamo also runs, the pathway name stays the
+  thermal one, because that one lasts, and stirring is still reported on
+  its own line.
+- **slow.** Subduction has started and the slab flux is what crosses the
+  adiabat. Onset and duration are the slab travel times.
+
+`dynamo_on` in a v2 offline file is this geodynamo. `protective` is the
+Gunell gate, unchanged, and the regime map still paints "dynamo" only when
+that gate passes. A v1 file still uses `dynamo_on` for the gate.
+
+### What turns the dynamo on
+
+These numbers are from `challenge/run_dynamo_sweep.mjs` on early Mars at
+Hellas, with the default sliders except where a line says otherwise. The
+file is `data/offline_runs/dynamo_sweep.json`.
+
+On the default radiogenic scale (1), all three cores already run a thermal
+geodynamo. Nothing about the impact is required.
+
+| Core | \(q_\mathrm{cmb}\) | \(q_\mathrm{ad}\) | Moment | Protective |
+| --- | --- | --- | --- | --- |
+| 1650 km + 150 km melt | 86.3 mW/m² | 2.97 mW/m² | \(3.60\times 10^{20}\) A m² | no |
+| 1830 km homogeneous | 70.1 mW/m² | 3.18 mW/m² | \(4.81\times 10^{20}\) A m² | no |
+| 613 km inner core | 86.3 mW/m² | 2.97 mW/m² | \(3.09\times 10^{20}\) A m² | no |
+
+The background dynamo turns **off** when the radiogenic scale passes about
+1.41 (about 1.41 on the 1830 km core as well). \(q_\mathrm{cmb}\) falls
+through the adiabat. That is the smallest single change from the baseline
+that flips the geodynamo from on to off. The moment goes to zero. It is
+still not a Gunell-protective field on either side of that line.
+
+A 300 km impactor at 10 km/s and 45° is a valid basin cap (crater about
+1830 km). The outer-core shock is 0.58 K, under the 1 K line, so it does
+not stratify the core. \(\Delta\Omega/\Omega \approx 5.6\times 10^{-4}\).
+The dynamo stays the background one. Onset stays 0. This is the run that
+used to be reported as a null onset: the protective flag is still false,
+and the impact is not what turns the geodynamo on, because it was already on.
+
+The same 300 km body at 15 km/s and 45° does stratify the core (shock 1.3 K
+on the 1650 km and inner-core presets, 1.1 K on the 1830 km core). The
+crater is about 2240 km, still inside Utopia. The thermal dynamo is off
+until the lid diffuses, about 42 million years (about 40 million years on
+the 1830 km core), and then the background budget turns it back on. Raising
+the core-heating fraction from 0.01 to 0.018 does the same thing at 10 km/s.
+A 400 km impactor at 10 km/s and 45° also stratifies (shock 1.4 K, crater
+about 2360 km, valid).
+
+From a dead core (radiogenic scale 1.5), two valid impacts turn a dynamo
+back on:
+
+- **Stirring.** Lower the spin threshold from 0.02 to 0.001 and use 300 km
+  at 20 km/s and 45°. \(\Delta\Omega/\Omega \approx 1.1\times 10^{-3}\).
+  Pathway fast-stir, onset 0, duration \(10^{4}\) years, moment about
+  \(6.6\times 10^{21}\) A m² on the 1650 km core. The default threshold
+  0.02 is not crossed by any valid case. The largest stirring moment in the
+  sweep is about \(4\times 10^{22}\) A m².
+- **Deep core heat.** A 400 km impactor at 15 km/s and 45°, with the
+  core-heating fraction raised to about 0.34 (0.35 on the 1830 km core).
+  Pathway fast-thermal, onset about 42 million years, moment only about
+  \(5\times 10^{18}\) A m² at that threshold, because the flux is barely
+  over the adiabat. A larger fraction grows the moment and it stays far
+  under the Gunell gate.
+
+The slow path does not do it. The subduction index stays near 0.03 (dry)
+and 0.04 (wet). No slab is delivered. Water changes slip into lid-break on
+early Mars and does not change the geodynamo. Beta from 0.05 to 1 multiplies
+the thermal moment by 20, to about \(7\times 10^{21}\) A m², and does not
+clear \(2.5\times 10^{24}\). No cell in the sweep is protective.
+
+Outside the model: a 400 km impactor at 25 km/s and 45° makes a crater of
+about 3700 km, past Utopia, and a 600 km impactor is past the projectile
+limit. Those rows still run. They are flagged, and they are not a prediction.
 
 ### What counts as protective
 
@@ -709,9 +848,21 @@ can be tested. It is not a VPLanet result and must not be cited.
 }
 ```
 
+`mars-explorer-offline-run/v1` is the original file. In a v1 file,
+`dynamo_on` means the Gunell gate, and it has to agree with `regime`.
+`mars-explorer-offline-run/v2` adds `protective` and `pathway`. In a v2
+file `dynamo_on` means a geodynamo is operating (background, fast-thermal,
+fast-stir, or slow), `protective` is the Gunell gate, and `regime` is
+`dynamo` only when `protective` is true. `data/offline_runs/dynamo_sweep.json`
+is v2. The challenge baseline file stays v1.
+
 Axes the page currently queries are `impactor_diameter_m` and
-`water_fraction`. Extra axes in a file are bracketed if the query supplies
-them; otherwise the first grid edge is used. Numeric outputs are multilinear.
+`water_fraction`, and, when the file has them, impact speed, angle,
+radiogenic scale, β, the spin threshold, the core-heating fraction, the
+mantle-heating fraction, and a core-preset code (0 is 1650 km + melt, 1 is
+1830 km, 2 is the 613 km inner core). Extra axes in a file are bracketed if
+the query supplies them; otherwise the first grid edge is used. Numeric
+outputs are multilinear.
 `dynamo_on` and `regime` are returned only when every corner of the cell
 agrees. A disagreement sets the threshold warning and leaves those fields
 blank. Do not smooth across a dynamo threshold.
@@ -779,9 +930,10 @@ Each of these is a slider. The default is a starting value, not a measurement.
 | Molten-layer transfer | 1 | 0–1 | Default follows Khan's argument against a stable iron blanket. |
 | Secular fraction | 0 | −1–1 | Steady state. |
 | Compositional flux | 0 | 0–30 mW/m² | The 613 km preset does not set this. |
-| Spin coupling and ΔΩ/Ω threshold | 0.1, 0.02 | see sliders | Le Bars et al. (2011) is the mechanism, not these numbers. 0.02 is not reached except at the extreme end of the 400 km diameter slider, which is outside model validity. |
+| Spin coupling and ΔΩ/Ω threshold | 0.1, 0.02 | see sliders | Le Bars et al. (2011) is the mechanism, not these numbers. A 300 km impactor at 10 km/s and 45° gives about 5.6×10⁻⁴. The default 0.02 is not reached inside the valid basin-load range. Stirring also requires a magnetic Reynolds number of at least 50. |
 | Ohmic fraction and stirring duration | 0.01, 10⁴ yr | see sliders | |
-| Core-heat fraction and lid thickness | 0.01, 100 km | see sliders | Roberts et al. (2009) is the mechanism. |
+| Core-heat fraction, deep share, and lid thickness | 0.01, 0.3 of that, 100 km | fraction and thickness are sliders; the 0.3 share is fixed | 70% heats the outer core and stratifies it at a 1 K jump (Arkani-Hamed & Olson 2010). 30% is the deep, enhancing share (Monteux & Arkani-Hamed 2014). The 1 K line and the 0.3 share are assumptions, not fits. |
+| Mantle-heat fraction | 0.1 | 0–0.5 | Scales a 0.1% global CMB-flux cut anchored to a 500 km, 10 km/s, 45° impact (the middle of the 0.03–0.3% Utopia range in Arkani-Hamed & Olson 2010). Capped at half the background flux. |
 | Storm pressure factor | 5 | 1–40 | Gunell's table is a nominal wind. |
 | Gunell peak moment | 2.5×10²⁴ A m² | 10²⁰–10²⁷ | The text's cusp peak. Move it if Fig. 3 is read differently for Mars. |
 | Clay friction cut | 0.3 | 0–0.8 | Wet-end reduction of tan φ. |
@@ -797,9 +949,13 @@ Each of these is a slider. The default is a starting value, not a measurement.
 - Green, J. L., et al. (2017). A future Mars environment for science and exploration. Planetary Science Vision 2050 Workshop, abstract 8250.
 - Gunell, H., et al. (2018). Why an intrinsic magnetic field does not protect a planet against atmospheric escape. *Astronomy & Astrophysics*, 614, L3. doi:10.1051/0004-6361/201832934
 - Khan, A., et al. (2023). Evidence for a liquid silicate layer atop the Martian core. *Nature*. doi:10.1038/s41586-023-06586-4
+- Arkani-Hamed, J., & Olson, P. (2010). Giant impacts, core stratification, and failure of the Martian dynamo. *Journal of Geophysical Research*, 115, E07012. doi:10.1029/2010JE003579
 - Le Bars, M., Wieczorek, M. A., Karatekin, Ö., Cébron, D., & Laneuville, M. (2011). An impact-driven dynamo for the early Moon. *Nature*, 479, 215–218.
+- Love, A. E. H. (1929). The stress produced in a semi-infinite solid by pressure on part of the boundary. *Philosophical Transactions of the Royal Society A*, 228, 377–420.
+- Monteux, J., & Arkani-Hamed, J. (2014). Consequences of giant impacts in early Mars: Core merging and Martian dynamo evolution. *Journal of Geophysical Research: Planets*, 119, 480–505. doi:10.1002/2013JE004587
+- Monteux, J., Amit, H., Choblet, G., Langlais, B., & Tobie, G. (2015). Giant impacts, heterogeneous mantle heating and a past hemispheric dynamo on Mars. *Physics of the Earth and Planetary Interiors*, 240, 114–124. doi:10.1016/j.pepi.2014.12.005
 - Neumann, G. A., Zuber, M. T., Wieczorek, M. A., McGovern, P. J., Lemoine, F. G., Smith, D. E., & Solomon, S. C. (2004). Crustal structure of Mars from gravity and topography. *Science*, 304, 842–845. doi:10.1126/science.1099208
-- Roberts, J. H., Lillis, R. J., & Manga, M. (2009). Giant impacts on early Mars and the cessation of the Martian dynamo. *Journal of Geophysical Research*, 114, E04009.
+- Roberts, J. H., Lillis, R. J., & Manga, M. (2009). Giant impacts on early Mars and the cessation of the Martian dynamo. *Journal of Geophysical Research*, 114, E04009. doi:10.1029/2008JE003287
 - Samuel, H., et al. (2023). Geophysical evidence for an enriched molten silicate layer above Mars's core. *Nature*. doi:10.1038/s41586-023-06601-8
 - Stähler, S. C., et al. (2021). Seismic detection of the Martian core. *Science*, 373, 443–448. doi:10.1126/science.abi7730
 - Yin, A. (2012). Structural analysis of the Valles Marineris fault zone. *Lithosphere*, 4, 286–330. doi:10.1130/L192.1

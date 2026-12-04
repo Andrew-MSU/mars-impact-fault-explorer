@@ -18,7 +18,9 @@ import json
 import sys
 from pathlib import Path
 
-SCHEMA = "mars-explorer-offline-run/v1"
+SCHEMA_V1 = "mars-explorer-offline-run/v1"
+SCHEMA_V2 = "mars-explorer-offline-run/v2"
+SCHEMAS = {SCHEMA_V1, SCHEMA_V2}
 REQUIRED_AXES = ("impactor_diameter_m", "water_fraction")
 REQUIRED_OUTPUTS = (
     "dynamo_on",
@@ -28,7 +30,9 @@ REQUIRED_OUTPUTS = (
     "magnetic_moment_Am2",
     "standoff_over_rp",
 )
+V2_OUTPUTS = REQUIRED_OUTPUTS + ("protective", "pathway")
 REGIMES = {"none", "slip", "lid", "dynamo"}
+PATHWAYS = {"none", "background", "slow", "fast-stir", "fast-thermal"}
 
 
 class Problem(Exception):
@@ -72,7 +76,9 @@ def number_or_none(value, label):
 
 
 def check(data):
-    require(data.get("schema") == SCHEMA, f'schema must be exactly "{SCHEMA}".')
+    schema = data.get("schema")
+    require(schema in SCHEMAS, f'schema must be "{SCHEMA_V1}" or "{SCHEMA_V2}".')
+    version = 2 if schema == SCHEMA_V2 else 1
     require(data.get("example") is False, "example must be false. true marks a fake grid, and the website will say so.")
     label = data.get("label")
     require(isinstance(label, str) and label.strip(), "label must be a short sentence saying what this run is.")
@@ -86,7 +92,8 @@ def check(data):
 
     outputs = data.get("outputs")
     require(isinstance(outputs, list) and outputs, "outputs must list the fields the website will read.")
-    for name in REQUIRED_OUTPUTS:
+    required_outputs = V2_OUTPUTS if version == 2 else REQUIRED_OUTPUTS
+    for name in required_outputs:
         require(name in outputs, f"outputs must include {name}.")
 
     runs = data.get("runs")
@@ -110,11 +117,26 @@ def check(data):
         require(isinstance(flag, bool), f"{where}.dynamo_on must be true or false, not a number.")
         regime = run.get("regime")
         require(regime in REGIMES, f"{where}.regime must be one of none, slip, lid, dynamo.")
-        require(
-            flag == (regime == "dynamo"),
-            f"{where}: dynamo_on is {flag} but regime is {regime}. They have to agree. "
-            "dynamo_on means the field passed the Gunell gate and the standoff tests.",
-        )
+        if version == 1:
+            require(
+                flag == (regime == "dynamo"),
+                f"{where}: dynamo_on is {flag} but regime is {regime}. They have to agree. "
+                "In a v1 file, dynamo_on means the field passed the Gunell gate and the standoff tests.",
+            )
+        else:
+            protective = run.get("protective")
+            require(isinstance(protective, bool), f"{where}.protective must be true or false.")
+            require(
+                protective == (regime == "dynamo"),
+                f"{where}: protective is {protective} but regime is {regime}. "
+                "Regime dynamo means the Gunell gate. dynamo_on is the geodynamo, and it can differ.",
+            )
+            pathway = run.get("pathway")
+            require(pathway in PATHWAYS, f"{where}.pathway must be none, background, slow, fast-stir, or fast-thermal.")
+            require(
+                (pathway == "none") == (flag is False),
+                f"{where}: pathway is {pathway} but dynamo_on is {flag}. none goes with false, and only with false.",
+            )
 
         onset = number_or_none(run.get("time_to_onset_yr"), f"{where}.time_to_onset_yr")
         duration = number_or_none(run.get("duration_yr"), f"{where}.duration_yr")
@@ -163,12 +185,13 @@ def main(argv):
         return 0 if len(argv) == 2 else 1
     path = Path(argv[1])
     try:
-        count = check(load(path))
+        data = load(path)
+        count = check(data)
     except Problem as exc:
         print(f"Not valid: {exc}")
         print("The website will not treat this file as a finished run until the line above is fixed.")
         return 1
-    print(f"Valid. {path} has {count} run(s) in the explorer schema.")
+    print(f"Valid. {path} has {count} run(s) in the explorer schema ({data.get('schema')}).")
     print("The website can load this file. Copy it to data/offline_runs/ and restart the dev server when you want to see it on the page.")
     return 0
 

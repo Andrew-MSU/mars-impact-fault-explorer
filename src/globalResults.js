@@ -34,19 +34,42 @@ function viscosityText(eta) {
   return `${eta.toExponential(2)} Pa·s`;
 }
 
+function geodynamoSentence(core) {
+  const spin = Number.isFinite(core.spinRatio) ? core.spinRatio.toExponential(2) : "—";
+  const jump = Number.isFinite(core.coreHeatingK) ? core.coreHeatingK.toFixed(2) : "—";
+  if (core.stratified && core.geodynamoPathway === "background") {
+    return `Shock heating of the outer core is ${jump} K, above the 1 K stratification line, so the thermal dynamo is off until that lid diffuses (${years(core.geodynamoOnsetYears)}). The background heat flow then turns it back on. Stirring ΔΩ/Ω = ${spin}.`;
+  }
+  if (core.stratified && core.geodynamoPathway === "fast-thermal") {
+    return `The core is stratified (${jump} K). After the lid diffuses (${years(core.geodynamoOnsetYears)}), deep core heat pushes the CMB flux back over the adiabat. That pulse is what turns the dynamo on.`;
+  }
+  if (core.geodynamoPathway === "fast-stir") {
+    return `Stirring turns a dynamo on now (ΔΩ/Ω = ${spin}). The background heat flow is not what does it.`;
+  }
+  if (core.geodynamoPathway === "fast-thermal") {
+    return "Deep core heat raises the CMB flux over the adiabat. The background budget alone does not.";
+  }
+  if (core.geodynamoPathway === "slow") {
+    return "The slow path turns a dynamo on: the slab flux is what pushes the core over the adiabat, after the travel time.";
+  }
+  if (core.geodynamoPathway === "background") {
+    return "A thermal geodynamo is already running on the background heat flow. This impact does not stratify the core, so it is not what turns the dynamo on.";
+  }
+  if (core.stratified) {
+    return `The impact stratifies the core (${jump} K) and the budget after the lid diffuses is still below the adiabat. The dynamo stays off. Stirring ΔΩ/Ω = ${spin}.`;
+  }
+  return `No geodynamo: the CMB flux stays below the adiabat, and stirring is off (ΔΩ/Ω = ${spin}).`;
+}
+
 export function dynamoStatus(core) {
   const q = core.qCmbWm2 * 1e3;
   const ad = core.qAdWm2 * 1e3;
-  const gap = q - ad;
   const spin = Number.isFinite(core.spinRatio) ? core.spinRatio.toExponential(2) : "—";
   if (core.pathway === "background" && core.backgroundProtective) {
-    return `Background heat flow already passes the retention tests (q_cmb ${q.toFixed(2)} vs q_adiabatic ${ad.toFixed(2)} mW/m²). This impact is not what turns the dynamo on.`;
-  }
-  if (!(core.qCmbWm2 > core.qAdWm2)) {
-    return `No thermal dynamo at these settings: q_cmb is ${q.toFixed(2)} mW/m² and q_adiabatic is ${ad.toFixed(2)} mW/m² (short by ${Math.abs(gap).toFixed(2)} mW/m²). A thermal moment needs q_cmb above the adiabat, which means a higher mantle heat flux, lower core conductivity, or less radiogenic heating. Stirring is ${core.stirring ? "on" : "off"} (ΔΩ/Ω = ${spin}). fast pathway protective: ${core.fastProtective ? "yes" : "no"}.`;
+    return `Background heat flow also passes the retention tests (q_cmb ${q.toFixed(2)} vs q_adiabatic ${ad.toFixed(2)} mW/m²).`;
   }
   if (!core.protective) {
-    return `q_cmb ${q.toFixed(2)} mW/m² is above q_adiabatic ${ad.toFixed(2)} mW/m², so a thermal moment is estimated, but it does not clear the Gunell peak and both standoffs. Raising β or the super-adiabatic flux would grow the moment; this page does not adjust those to force a dynamo. Stirring ΔΩ/Ω = ${spin}.`;
+    return `q_cmb ${q.toFixed(2)} mW/m², q_adiabatic ${ad.toFixed(2)} mW/m². The moment does not clear the Gunell peak and both standoffs, so it is not counted as protective. Stirring ΔΩ/Ω = ${spin}.`;
   }
   return pathwayText(core);
 }
@@ -78,6 +101,7 @@ const REGIME_TEXT = {
 };
 
 function pathwayText(core) {
+  if (core.pathway === "none" && core.geodynamoPathway) return geodynamoSentence(core);
   if (core.pathway === "background") {
     return "The background heat budget already passes the retention tests. No impact is required at these settings.";
   }
@@ -123,9 +147,12 @@ export function renderGlobalResults(host, payload) {
         <p class="banner">${esc(offline.label || "Offline file")}${offline.example ? " This file is an example, not science." : ""}</p>
         ${offline.thresholdWarning ? `<p class="banner">The neighboring runs disagree on dynamo on/off or on the regime. Those outputs are not interpolated across the threshold.</p>` : ""}
         ${offline.extrapolated ? `<p class="meta">The current sliders sit outside the offline grid. Edge values were used.</p>` : ""}
+        ${String(offline.schema || "").endsWith("/v2") ? `<p class="meta">In a v2 file, dynamo_on means a geodynamo is operating (background heat, a thermal pulse, or stirring). Protective is the Gunell gate, reported separately. A v1 file still uses dynamo_on for that gate.</p>` : ""}
         ${offline.values ? `<dl class="metrics">
           ${cell("Regime", offline.values.regime == null ? "threshold" : esc(offline.values.regime))}
           ${cell("Dynamo flag", offline.values.dynamo_on == null ? "threshold" : String(offline.values.dynamo_on))}
+          ${offline.values.pathway != null ? cell("Pathway", esc(String(offline.values.pathway))) : ""}
+          ${offline.values.protective != null ? cell("Protective", String(offline.values.protective)) : ""}
           ${cell("Onset", years(offline.values.time_to_onset_yr))}
           ${cell("Duration", years(offline.values.duration_yr))}
           ${cell("Moment", sci(offline.values.magnetic_moment_Am2, "A m²"))}
@@ -152,7 +179,8 @@ export function renderGlobalResults(host, payload) {
     <h2>${REGIME_TEXT[result.regime] || result.regime}</h2>
     <p class="verdict">${pathwayText(core)}</p>
     <p class="status-line">${dynamoStatus(core)}</p>
-    ${result.source.magnitude >= 11 || result.source.finalM >= 1e6 ? `<p class="banner">Beyond model validity. At 80 km the impactor is already about Mw 11–12 with a crater of order 1000 km. This case is Mw ${mw(result.source.magnitude)} and a ${km(result.source.finalM)} crater. The calculation still runs; it is not a prediction.</p>` : ""}
+    ${result.source.loadModel === "basin" && result.source.loadValid ? `<p class="meta">Basin-scale cap load over the ${km(result.source.finalM)} crater. This is inside the model (Utopia is 3300 km; impactors stay under 600 km).</p>` : ""}
+    ${result.source.loadValid === false ? `<p class="banner">Beyond model validity. ${esc(result.source.loadReason || "")} This case is Mw ${mw(result.source.magnitude)} and a ${km(result.source.finalM)} crater. The load still runs; it is not a prediction.</p>` : ""}
     <dl class="metrics">
       ${cell("Mw", mw(result.source.magnitude))}
       ${cell("Final crater", km(result.source.finalM))}
@@ -186,6 +214,10 @@ export function renderGlobalResults(host, payload) {
       ${cell("q_adiabatic", `${(core.qAdWm2 * 1e3).toFixed(2)} mW/m²`)}
       ${cell("q_slab", `${(core.qSlabWm2 * 1e3).toFixed(3)} mW/m²`)}
       ${cell("Core-top heating", `${(core.qSuppressWm2 * 1e3).toFixed(3)} mW/m² for ${years(core.suppressionYears)}`)}
+      ${cell("Outer-core shock", `${Number.isFinite(core.coreHeatingK) ? core.coreHeatingK.toFixed(2) : "—"} K${core.stratified ? ", stratified" : ""}`)}
+      ${cell("Deep-core flux", `${((core.qDeepWm2 || 0) * 1e3).toFixed(3)} mW/m² after the lid`)}
+      ${cell("Mantle flux cut", `${((core.mantleFluxFraction || 0) * 100).toFixed(3)}% of q_cmb`)}
+      ${cell("Geodynamo", core.geodynamoOn ? `${core.geodynamoPathway}, onset ${years(core.geodynamoOnsetYears)}` : "off")}
       ${cell("Thermal criterion", core.thermalOn ? "above adiabat" : "below adiabat")}
       ${cell("Stirring", core.stirring ? `on (ΔΩ/Ω = ${core.spinRatio.toExponential(2)})` : `off (ΔΩ/Ω = ${core.spinRatio.toExponential(2)})`)}
       ${cell("Moment", sci(core.momentAm2, "A m²"))}

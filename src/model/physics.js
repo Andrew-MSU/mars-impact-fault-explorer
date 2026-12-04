@@ -14,6 +14,18 @@ export const MARS_GRAVITY = 3.71;
 export const MARS_RADIUS_M = 3_396_190;
 export const GAS_CONSTANT = 8.314462618;
 /**
+ * Below this impactor diameter the missing mass is a point load.
+ * At and above it the same mass is spread over the final crater.
+ */
+export const POINT_LOAD_LIMIT_M = 80_000;
+/** Utopia, the largest basin already used as a cap in data/basins.json. */
+export const UTOPIA_BASIN_DIAMETER_M = 3_300_000;
+/**
+ * An impactor this large is a sizable fraction of the mantle.
+ * The elastic cap and the buried-heat formulas are no longer the right tools.
+ */
+export const GIANT_IMPACTOR_M = 600_000;
+/**
  * Deepest depth at which a fault is tested.
  * With the Moho cap on, that is the shallower of the BDT and the crust.
  * With the cap off, faults are tested down to the BDT even where that is below the Moho.
@@ -231,6 +243,103 @@ export function backgroundOnFault({
  * z is positive downward, P is positive downward, compression is positive.
  * ν is Poisson's ratio. r and z are meters.
  */
+/**
+ * Which static load to use, and whether that load is still inside the model.
+ *
+ * - point: impactor under 80 km, and the crater is not already past Utopia.
+ * - basin: the missing mass is a disk (local half-space) or a thin-shell cap
+ *   (global). Valid up through an Utopia-sized crater and a 600 km impactor.
+ * - A crater larger than Utopia, or an impactor of 600 km or more, still uses
+ *   the basin formula but is flagged invalid. That size melts a large fraction
+ *   of the mantle and can merge cores. It needs a hydrocode.
+ */
+export function excavationLoadModel(diameterM, finalDiameterM) {
+  const diameter = Number(diameterM) || 0;
+  const crater = Number(finalDiameterM) || 0;
+  const giant = diameter >= GIANT_IMPACTOR_M || crater > UTOPIA_BASIN_DIAMETER_M;
+  if (giant) {
+    return {
+      model: "basin",
+      valid: false,
+      limit: "giant",
+      reason: "The crater is larger than Utopia (3300 km), or the impactor is 600 km or larger. The basin load still runs, but a body that size melts a large fraction of the mantle and can merge cores. That needs a hydrocode, not this elastic cap.",
+    };
+  }
+  if (diameter < POINT_LOAD_LIMIT_M) {
+    return {
+      model: "point",
+      valid: true,
+      limit: "point",
+      reason: "The impactor is under 80 km, so the missing mass is still a point load.",
+    };
+  }
+  return {
+    model: "basin",
+    valid: true,
+    limit: "basin",
+    reason: "The missing mass is spread over the final crater. A point is the wrong shape once the crater is hundreds of kilometres across.",
+  };
+}
+
+/**
+ * Uniform pressure on a circular disk, summed from Boussinesq patches.
+ *
+ * `pressurePa` is positive downward. The sample is `radiusM` from the center
+ * at depth `depthM`. The returned components use the same cylindrical frame
+ * as `boussinesq`, with radial pointing from the disk center toward the sample,
+ * so `tensorFromCylindrical` can rotate them.
+ *
+ * On the axis the vertical stress stays finite as depth goes to zero (it
+ * approaches the applied pressure). A point load does not. Far from the disk
+ * the sum matches the point load of the same total force.
+ */
+export function diskLoad({ pressurePa, diskRadiusM, radiusM, depthM, poisson, rings = 8, sectors = 12 }) {
+  const a = Math.max(diskRadiusM, 0);
+  const z = Math.max(depthM, 1);
+  const r = Math.max(radiusM, 0);
+  if (!(a > 0) || !Number.isFinite(pressurePa) || pressurePa === 0) {
+    return { sigmaR: 0, sigmaTheta: 0, sigmaZ: 0, tauRZ: 0 };
+  }
+  if (a < 0.15 * Math.hypot(r, z)) {
+    return boussinesq({
+      forceDownN: pressurePa * Math.PI * a * a,
+      radiusM: r,
+      depthM: z,
+      poisson,
+    });
+  }
+  let ee = 0;
+  let nn = 0;
+  let zz = 0;
+  let ez = 0;
+  const nRings = Math.max(2, rings);
+  const nSectors = Math.max(4, sectors);
+  for (let i = 0; i < nRings; i += 1) {
+    const s0 = (a * i) / nRings;
+    const s1 = (a * (i + 1)) / nRings;
+    const s = 0.5 * (s0 + s1);
+    const ds = s1 - s0;
+    for (let j = 0; j < nSectors; j += 1) {
+      const phi = (2 * Math.PI * (j + 0.5)) / nSectors;
+      const dphi = (2 * Math.PI) / nSectors;
+      const force = pressurePa * s * ds * dphi;
+      const dx = r - s * Math.cos(phi);
+      const dy = 0 - s * Math.sin(phi);
+      const horiz = Math.hypot(dx, dy);
+      const field = boussinesq({ forceDownN: force, radiusM: horiz, depthM: z, poisson });
+      const east = horiz < 1e-8 ? 1 : dx / horiz;
+      const north = horiz < 1e-8 ? 0 : dy / horiz;
+      const tensor = tensorFromCylindrical({ ...field, east, north });
+      ee += tensor[0][0];
+      nn += tensor[1][1];
+      zz += tensor[2][2];
+      ez += tensor[0][2];
+    }
+  }
+  // tensorFromCylindrical maps τ_rz to −σ_ez when the radial direction is +east.
+  return { sigmaR: ee, sigmaTheta: nn, sigmaZ: zz, tauRZ: -ez };
+}
+
 export function boussinesq({ forceDownN, radiusM, depthM, poisson }) {
   const z = Math.max(depthM, 1);
   const r = Math.max(radiusM, 0);

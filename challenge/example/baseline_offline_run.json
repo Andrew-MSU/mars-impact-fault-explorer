@@ -1,10 +1,11 @@
 {
   "schema": "mars-explorer-offline-run/v1",
   "example": false,
-  "label": "Explorer Basin & Global model, early Mars, impact at longitude 70.5, latitude -42.4. Core in this file: 1650 km + 150 km melt. Impactors of 80 km and larger are outside the point-load model's validity; those rows are included so the fast spin-stirring pathway can be seen. Practice result from the website's own equations. Not a VPLanet integration.",
+  "label": "Explorer Basin & Global model, early Mars, impact at longitude 70.5, latitude -42.4. Core in this file: 1650 km + 150 km melt. Impactors under 80 km use a point load. From 80 km up to an Utopia-sized crater (3300 km) the missing mass is a basin-scale cap, and those rows are inside the model. Impactors of 600 km, or craters larger than Utopia, are not. Practice result from the website's own equations. Not a VPLanet integration.",
   "source": "challenge/run_explorer_model.mjs, which calls assessGlobal in src/model/globalScenario.js",
   "gunell_gate_Am2": 2.5e+24,
-  "point_load_valid_below_m": 80000,
+  "basin_load_from_m": 80000,
+  "basin_load_valid_until_crater_m": 3300000,
   "axes": [
     "impactor_diameter_m",
     "water_fraction"
@@ -25,8 +26,8 @@
       "regime": "slip",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360124134763460800000,
+      "standoff_over_rp": 3.5259740554700545,
       "pathway": "none"
     },
     {
@@ -36,8 +37,8 @@
       "regime": "lid",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360124134763460800000,
+      "standoff_over_rp": 3.5259740554700545,
       "pathway": "none"
     },
     {
@@ -47,8 +48,8 @@
       "regime": "slip",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360124133769892300000,
+      "standoff_over_rp": 3.5259740522273795,
       "pathway": "none"
     },
     {
@@ -58,8 +59,8 @@
       "regime": "lid",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360124133769892300000,
+      "standoff_over_rp": 3.5259740522273795,
       "pathway": "none"
     },
     {
@@ -69,8 +70,8 @@
       "regime": "slip",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360124010444022800000,
+      "standoff_over_rp": 3.5259736497329572,
       "pathway": "none"
     },
     {
@@ -80,8 +81,8 @@
       "regime": "lid",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360124010444022800000,
+      "standoff_over_rp": 3.5259736497329572,
       "pathway": "none"
     },
     {
@@ -91,8 +92,8 @@
       "regime": "slip",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360123140198590800000,
+      "standoff_over_rp": 3.5259708095400932,
       "pathway": "none"
     },
     {
@@ -102,8 +103,8 @@
       "regime": "lid",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360123140198590800000,
+      "standoff_over_rp": 3.5259708095400932,
       "pathway": "none"
     },
     {
@@ -113,8 +114,8 @@
       "regime": "slip",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360097279557673100000,
+      "standoff_over_rp": 3.525886406884858,
       "pathway": "none"
     },
     {
@@ -124,8 +125,8 @@
       "regime": "lid",
       "time_to_onset_yr": null,
       "duration_yr": null,
-      "magnetic_moment_Am2": 360124134764455460000,
-      "standoff_over_rp": 3.525974055473301,
+      "magnetic_moment_Am2": 360097279557673100000,
+      "standoff_over_rp": 3.525886406884858,
       "pathway": "none"
     }
   ]

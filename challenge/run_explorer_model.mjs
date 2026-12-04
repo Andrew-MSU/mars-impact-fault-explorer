@@ -10,6 +10,11 @@
  *
  *   node challenge/run_explorer_model.mjs
  *
+ * A wider search, over speed, angle, core, radiogenic heating, and the
+ * uncertain dynamo knobs, is a separate command:
+ *
+ *   node challenge/run_dynamo_sweep.mjs
+ *
  * Leave the code below the knobs alone until the first run has worked.
  */
 
@@ -35,9 +40,10 @@ const root = join(here, "..");
 // "present" uses today's heat flow and a 100 km elastic thickness.
 const EPOCH = "early";
 
-// Impactor diameter in meters. The point-load model is meant for impactors
-// under about 80 km (80_000 m). Larger values are still run, because that is
-// where spin stirring can appear, and the printout marks them.
+// Impactor diameter in meters. Under 80 km (80_000 m) the missing mass is a
+// point. From 80 km up to an Utopia-sized crater the missing mass is spread
+// over the crater. 600 km impactors, and craters larger than Utopia, are
+// outside the model. The printout says which kind each row is.
 const DIAMETERS_M = [1_000, 10_000, 50_000, 100_000, 300_000];
 
 // 0 is dry rock. 1 is wet rock (weaker faults, wet creep). The website's
@@ -70,8 +76,6 @@ const RADIO_SCALE = 1;
 // Leave null to use 15 km on early Mars and 100 km for the present day.
 // Set a number (in km) to override the elastic thickness.
 const TE_KM_OVERRIDE = null;
-
-const POINT_LOAD_LIMIT_M = 80_000;
 
 // ---------------------------------------------------------------------------
 // Below here is the run itself.
@@ -321,7 +325,16 @@ for (const diameterM of DIAMETERS_M) {
         subduction_index: result.subduction.index,
         lid_breaks: result.lidBreaks,
         any_slip: result.anySlip,
-        point_load_model_valid: diameterM < POINT_LOAD_LIMIT_M,
+        load_model: result.source.loadModel,
+        load_valid: result.source.loadValid,
+        // Older notes looked for this name. It is true for a point load and
+        // for a basin cap that is still inside Utopia. It is false for a giant.
+        point_load_model_valid: result.source.loadValid,
+        geodynamo_on: Boolean(core.geodynamoOn),
+        geodynamo_pathway: core.geodynamoPathway,
+        geodynamo_onset_yr: core.geodynamoOn ? finiteOrNull(core.geodynamoOnsetYears) : null,
+        stratified: Boolean(core.stratified),
+        outer_core_shock_K: core.coreHeatingK,
       });
     }
     baselineRuns.push(rowFrom(result, byCore[selected.id], diameterM, water));
@@ -335,13 +348,15 @@ const catalogOut = {
     `Explorer Basin & Global model, ${EPOCH} Mars,`,
     `impact at longitude ${IMPACT_LON}, latitude ${IMPACT_LAT}.`,
     `Core in this file: ${selected.name}.`,
-    "Impactors of 80 km and larger are outside the point-load model's validity;",
-    "those rows are included so the fast spin-stirring pathway can be seen.",
+    "Impactors under 80 km use a point load. From 80 km up to an Utopia-sized",
+    "crater (3300 km) the missing mass is a basin-scale cap, and those rows are",
+    "inside the model. Impactors of 600 km, or craters larger than Utopia, are not.",
     "Practice result from the website's own equations. Not a VPLanet integration.",
   ].join(" "),
   source: "challenge/run_explorer_model.mjs, which calls assessGlobal in src/model/globalScenario.js",
   gunell_gate_Am2: base.gunellPeakAm2,
-  point_load_valid_below_m: POINT_LOAD_LIMIT_M,
+  basin_load_from_m: 80_000,
+  basin_load_valid_until_crater_m: 3_300_000,
   axes: ["impactor_diameter_m", "water_fraction"],
   outputs: ["dynamo_on", "regime", "time_to_onset_yr", "duration_yr", "magnetic_moment_Am2", "standoff_over_rp"],
   runs: baselineRuns,
@@ -377,7 +392,8 @@ const comparisonOut = {
   gunell_gate_Am2: base.gunellPeakAm2,
   stirring_turns_on_when_spin_ratio_reaches: base.spinThreshold,
   background_no_impactor: background,
-  point_load_valid_below_m: POINT_LOAD_LIMIT_M,
+  basin_load_from_m: 80_000,
+  basin_load_valid_until_crater_m: 3_300_000,
   rows: comparison,
 };
 
@@ -409,7 +425,8 @@ console.log("");
 console.log("Website file (the selected core only)");
 console.log("diameter_km  water  regime   dynamo_on  moment_A_m2   pathway      onset_yr   valid_model");
 for (const run of baselineRuns) {
-  const valid = run.impactor_diameter_m < POINT_LOAD_LIMIT_M ? "yes" : "NO (>80 km)";
+  const match = comparison.find((row) => row.impactor_diameter_m === run.impactor_diameter_m && row.water_fraction === run.water_fraction && row.core === selected.id);
+  const valid = match?.load_valid ? `yes (${match.load_model})` : "NO (giant)";
   const onset = run.time_to_onset_yr == null ? "null" : sci(run.time_to_onset_yr);
   console.log(
     [

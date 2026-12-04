@@ -390,7 +390,7 @@ export const GLOBAL_AUX = {
     max: 1,
     log: true,
     units: "fraction of the spin",
-    source: `${assumption} Stirring turns on when the impact's |ΔΩ/Ω| reaches this. Le Bars et al. (2011) describe an elliptical instability of the core, not a 2% spin-change threshold; 0.02 is not their number. Inside the old 80 km diameter cap the ratio stays near 10⁻³ and cannot reach 0.02. Only impactors near the 400 km end of the slider, at high speed and a shallow angle, can cross it, and those impacts are flagged as outside the model's validity. The result line shows the ratio this impact actually produces.`,
+    source: `${assumption} Stirring turns on when the impact's |ΔΩ/Ω| reaches this, and the magnetic Reynolds number of that spin change is at least 50. Le Bars et al. (2011) describe an elliptical instability, not a 2% threshold; 0.02 is not their number. At 10 km/s and 45° a 300 km impactor produces a ratio near 6×10⁻⁴, so 0.02 is not crossed inside the valid basin-load range. The result line shows the ratio this impact actually produces. Lower the slider to see which impacts would count.`,
   },
   ohmic_fraction: {
     name: "Stirring energy in the field",
@@ -425,7 +425,15 @@ export const GLOBAL_AUX = {
     max: 0.5,
     log: true,
     units: "of E_coupled",
-    source: `${assumption} Deposited in a layer at the top of the core. Heating the core top can suppress a thermal dynamo (Roberts et al. 2009).`,
+    source: `${assumption} Split 70/30 between the outer core and a deeper burial. The outer share stratifies the core when the shock jump reaches 1 K (Arkani-Hamed & Olson 2010). The deep share can raise CMB heat flux after that lid diffuses (Monteux & Arkani-Hamed 2014). Roberts et al. (2009) is the mantle-heating path, on the next slider.`,
+  },
+  mantle_heat_fraction: {
+    name: "Mantle-heating fraction of coupled energy",
+    value: 0.1,
+    min: 0,
+    max: 0.5,
+    units: "of E_coupled",
+    source: `${assumption} Shock heat buried in the mantle. Arkani-Hamed & Olson (2010) find this cuts the global-mean CMB flux by only 0.03–0.3% for an Utopia-scale impact. This slider scales that cut. It does not, by itself, stratify the core.`,
   },
   heated_layer_km: {
     name: "Heated layer at the core top",
@@ -638,6 +646,7 @@ export function buildGlobalParams(state, catalog) {
     dipoleFraction: a.dipole_fraction,
     spinDurationYears: a.spin_duration_yr,
     coreHeatFraction: a.core_heat_fraction,
+    mantleHeatFraction: a.mantle_heat_fraction,
     heatedLayerM: a.heated_layer_km * 1000,
     rotationPeriodS: a.sol_seconds,
     moiFactor: a.moi_factor,
