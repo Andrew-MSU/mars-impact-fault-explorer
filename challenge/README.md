@@ -172,7 +172,7 @@ It is a practice result. It is not a published answer, and it is not a VPLanet i
 | Water fraction | 0 is dry rock. 1 is wet rock. Wet rock has weaker faults. |
 | Subduction index | A ratio of forces that would start a plate sinking. It has to reach 1. Below 1, the slow path has not started. |
 | Spin stirring | The fast path. The impact changes the spin. `spin_ratio` is the size of that change divided by the planet's spin. Stirring turns on at 0.02 in this model. That 0.02 is an assumption, not a number measured on Mars. |
-| Point-load limit | The fault calculation treats the crater as a point. That is reasonable for smaller impacts. Impactors of about 80 km and larger are outside that assumption. The table marks them. |
+| Point load and basin load | Under 80 km the missing mass is a point. From 80 km up to an Utopia-sized crater (3300 km), and for impactors under 600 km, the same mass is spread over the crater. The table says `yes (point)` or `yes (basin)`. `NO (giant)` is past those limits. The load still runs, and it is not a prediction. |
 | Core presets | 1650 km plus a 150 km molten rock layer (the baseline). 1830 km, a fully liquid core with no molten layer (the spreadsheet's VPLanet row). A 613 km solid inner core inside the 1650 km core. |
 
 ## Before you start
@@ -208,7 +208,7 @@ water  regime  dynamo_on  moment_A_m2   q_cmb_mW/m2  q_adiabatic_mW/m2  subducti
 
 `3.601e+20` means 3.601 × 10²⁰. The background is the planet with no impactor. Dry faults are already at slip. Wet, the lid is already failed. The moment is the same either way.
 
-Then the website file, ten rows (five impactor sizes, dry and wet). The moment column stays `3.601e+20`. `dynamo_on` stays `false`. `onset_yr` stays `null`. Dry rows say `slip`. Wet rows say `lid`. Rows at 100 km and 300 km are marked `NO (>80 km)` because they are outside the point-load limit. They are in the run so you can see whether a very large impact changes the field. On this default, it does not.
+Then the website file, ten rows (five impactor sizes, dry and wet). The moment column stays `3.601e+20`. `dynamo_on` stays `false`. `onset_yr` stays `null`. Dry rows say `slip`. Wet rows say `lid`. Rows at 1, 10, and 50 km say `yes (point)`. Rows at 100 km and 300 km say `yes (basin)`. Those large rows are inside the model: the missing mass is spread over the crater instead of treated as a point. On this default, the moment still does not change. `dynamo_on` here is the Gunell gate, the protective test. A geodynamo can be running and still fail that gate. The sweep section below is where that difference shows up.
 
 Then a core comparison. At 1 km and dry, the three moments are:
 
@@ -276,7 +276,31 @@ The Gunell gate in this run is 2.5×10²⁴ A m². It is the value `gunell_gate_
 
    Hint: compare the background lines (no impactor) with the 1 km rows and the 300 km rows. List the columns that stay the same. The slow path needs the subduction index to reach 1 before cold rock is delivered to the core. The background values are about 0.025 (dry) and 0.042 (wet). The fast path is stirring. In `core_sensitivity.json`, read `spin_ratio` on the 300 km, water 0, `bml` row, and compare it with `stirring_turns_on_when_spin_ratio_reaches` (0.02). Also notice what water does: dry stays `slip`, wet is `lid`, and `dynamo_on` does not follow that change.
 
-After those four, if you want one more run: open `challenge/run_explorer_model.mjs`, change only `RADIO_SCALE` from `1` to `2`, save, and run Step 1 again. Radiogenic heating is heat from uranium, thorium, and potassium in the rock. Write down what happened to the moment and to `q_cmb`. Set `RADIO_SCALE` back to `1` when you are done. One knob at a time, or you will not know which change mattered.
+After those four, if you want one more run: open `challenge/run_explorer_model.mjs`, change only `RADIO_SCALE` from `1` to `2`, save, and run Step 1 again. Radiogenic heating is heat from uranium, thorium, and potassium in the rock. Write down what happened to the moment and to `q_cmb`. Set `RADIO_SCALE` back to `1` when you are done. One knob at a time, or you will not know which change mattered. On this model, the background geodynamo (the one that does not have to pass the Gunell gate) turns off when that scale passes about 1.41. Scale 2 is past that line, so the moment goes to 0. The Gunell answer was already no.
+
+## What turns the dynamo on
+
+The ten-row run answers the Gunell question: no. A second command asks the geodynamo question, which is whether the liquid core is convecting or being stirred. It writes a v2 file. `dynamo_on` in that file means a geodynamo. `protective` is the Gunell gate. Do this after the three commands above, not instead of them.
+
+```bash
+node challenge/run_dynamo_sweep.mjs
+python3 challenge/validate_offline_run.py challenge/output/dynamo_sweep.json
+```
+
+You should now see `Valid` and `1152 run(s)`, and a schema ending in `/v2`. The run takes a few seconds. A copy of the finished file is already in `challenge/example/dynamo_sweep.json`, and the website loads the same grid from `data/offline_runs/dynamo_sweep.json`.
+
+The short version, early Mars, Hellas, default knobs except where a line says otherwise:
+
+- On the 1650 km core the heat flow is already enough. \(q_\mathrm{cmb}\) is 86.3 mW/m² and the adiabat is 2.97 mW/m², so a thermal geodynamo is on with no impact. Onset is 0. The moment is \(3.60\times 10^{20}\) A m². The 1830 km core gives \(4.81\times 10^{20}\). The 613 km inner core gives \(3.09\times 10^{20}\). None of the three passes the Gunell gate of \(2.5\times 10^{24}\).
+- The smallest change that turns that geodynamo **off** is the radiogenic scale. Past about 1.41, \(q_\mathrm{cmb}\) falls through the adiabat and the moment goes to 0. The same line is about 1.41 on the other two cores.
+- A 300 km impactor at 10 km/s and 45° is a valid basin (crater about 1830 km). The outer-core shock is 0.58 K, under the 1 K line that stratifies the core, so the dynamo stays the background one. The spin change is about \(5.6\times 10^{-4}\), under the 0.02 stirring threshold.
+- The same 300 km body at 15 km/s and 45° does stratify the core (shock about 1.3 K, crater about 2240 km, still valid). The thermal dynamo is off for about 42 million years, then the background heat flow turns it back on. The 1830 km core comes back after about 40 million years. The inner-core case matches the 1650 km delay.
+- From a dead core (radiogenic scale 1.5), stirring turns one on if you lower the spin threshold to 0.001 and use 300 km at 20 km/s and 45°. Onset is 0, duration is 10,000 years, moment about \(6.6\times 10^{21}\) A m². The default threshold 0.02 is not reached by any valid impact in the sweep.
+- The same dead core restarts from deep core heat at 400 km, 15 km/s, 45°, if the core-heating fraction is raised from 0.01 to about 0.34 (about 0.35 on the 1830 km core). Onset is about 42 million years. The moment right at that line is only about \(5\times 10^{18}\) A m², because the flux is barely over the adiabat.
+- The slow path does not do it. The subduction index stays near 0.03 (dry) and 0.04 (wet). No cold slab reaches the core.
+- No row in the sweep is protective. The largest moment in the grid is about \(4\times 10^{22}\) A m². Beta at its top value of 1 multiplies the thermal moment by 20 and still leaves it near \(7\times 10^{21}\).
+
+A crater larger than Utopia (3300 km), or an impactor of 600 km or more, is marked not valid. The formulas still run. They are not a prediction. One example is 400 km at 25 km/s and 45°, which makes a crater of about 3700 km.
 
 ## What you can change
 
@@ -293,7 +317,7 @@ The knobs are the block at the top of `challenge/run_explorer_model.mjs`. Everyt
 | `RADIO_SCALE` | Multiplies radiogenic heating. 1 is the spreadsheet. |
 | `TE_KM_OVERRIDE` | Leave `null`. Set a number only if you want to override the elastic thickness. |
 
-Rows marked `NO (>80 km)` are outside the point-load model. Read them as a test of the fast path, not as a realistic crater.
+Rows marked `yes (basin)` spread the missing mass over the crater. Rows marked `NO (giant)` are past Utopia or past a 600 km impactor. Read a giant row as a test, not as a prediction.
 
 ## You are done with the simulation when
 
@@ -477,7 +501,8 @@ When you are finished looking, stop the dev server with Ctrl+C.
 | File | Role |
 | --- | --- |
 | `challenge/requirements.txt` | Python package list. The required list is empty. VPLanet is a commented pin. |
-| `challenge/run_explorer_model.mjs` | The run. Edit the knobs at the top. |
+| `challenge/run_explorer_model.mjs` | The first run. Edit the knobs at the top. | 
+| `challenge/run_dynamo_sweep.mjs` | The wider search: which settings run a geodynamo. |
 | `challenge/validate_offline_run.py` | Checks the website's schema. |
 | `challenge/check_loads.mjs` | Reads the file with the website's loader. |
 | `challenge/vplanet/template/` | Optional VPLanet inputs. Comments in `mars.in` are the knobs. |

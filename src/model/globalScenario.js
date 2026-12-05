@@ -15,6 +15,7 @@ import {
   boussinesq,
   coupledEnergyJ,
   deltaCfsFromCompressionTensor,
+  excavationLoadModel,
   depthSampleZs,
   dynamicStressPa,
   effectiveViscosityPaS,
@@ -41,6 +42,7 @@ import {
   antipodalGain,
   antipode,
   capLoadStress,
+  chooseGeodynamo,
   classifyOutcome,
   cmbPowerW,
   coreDirectEffects,
@@ -209,6 +211,9 @@ function sourceOf(p) {
   });
   const finalM = finalCraterDiameterM(transientM, p.simpleComplexM);
   const volumeM3 = transientCavityVolumeM3(transientM);
+  const forceDownN = -p.excavationFraction * p.density * volumeM3 * p.gravity;
+  const craterRadiusM = Math.max(finalM / 2, 1);
+  const load = excavationLoadModel(p.diameterM, finalM);
   return {
     massKg,
     kineticJ,
@@ -218,7 +223,12 @@ function sourceOf(p) {
     transientM,
     finalM,
     volumeM3,
-    forceDownN: -p.excavationFraction * p.density * volumeM3 * p.gravity,
+    forceDownN,
+    excavationPressurePa: forceDownN / (Math.PI * craterRadiusM * craterRadiusM),
+    loadModel: load.model,
+    loadValid: load.valid,
+    loadLimit: load.limit,
+    loadReason: load.reason,
     durationS: Math.sqrt(Math.max(transientM, 1) / p.gravity),
   };
 }
@@ -332,6 +342,7 @@ export function evaluateCore(p, pathway = {}) {
         ohmicFraction: p.ohmicFraction,
         dipoleFraction: p.dipoleFraction,
         coreHeatFraction: p.coreHeatFraction,
+        mantleHeatFraction: p.mantleHeatFraction,
         heatedLayerM: p.heatedLayerM,
         conductivity: p.kCore,
         specificHeat: p.cpCore,
@@ -341,10 +352,14 @@ export function evaluateCore(p, pathway = {}) {
         stirring: false,
         momentAm2: 0,
         spinRatio: 0,
+        magneticReynolds: 0,
         diffusionYears: 0,
         suppressWm2: 0,
         deltaT: 0,
         deltaOmega: 0,
+        stratified: false,
+        qDeepWm2: 0,
+        mantleFluxFraction: 0,
       };
   const qSlab = pathway.qSlabWm2 || 0;
   const slabOnset = pathway.slabOnsetYears;
@@ -415,6 +430,24 @@ export function evaluateCore(p, pathway = {}) {
     which = "slow";
   }
   const bestMoment = Math.max(momentBackground, slowOn ? momentSlow : 0, fastOn ? fastMoment : 0);
+  const geodynamo = chooseGeodynamo({
+    includeImpact: Boolean(p.includeImpact),
+    qBackgroundWm2: qBackground,
+    qAdWm2: qAd,
+    mantleFluxFraction: direct.mantleFluxFraction || 0,
+    stratified: Boolean(direct.stratified),
+    recoveryYears: diffusionYears,
+    qDeepWm2: direct.qDeepWm2 || 0,
+    stirring: Boolean(direct.stirring),
+    spinDurationYears: p.spinDurationYears,
+    subductionInitiates: Boolean(pathway.subductionInitiates),
+    qSlabWm2: qSlab,
+    slabOnsetYears: slabOnset,
+    slabDurationYears: pathway.slabDurationYears,
+  });
+  const momentGeodynamo = geodynamo.pathway === "fast-stir"
+    ? momentStir
+    : momentOf(geodynamo.qOperatingWm2 || 0);
   return {
     coreRadiusM: radiusM,
     innerRadiusM: innerM,
@@ -433,16 +466,24 @@ export function evaluateCore(p, pathway = {}) {
     basePowerW: basePower,
     cmbPowerW: cmbPower,
     thermalOn: qBackground > qAd,
-    suppressed: p.includeImpact && qBackground > qAd && qFastThermal <= qAd,
+    suppressed: Boolean(direct.stratified) || (p.includeImpact && qBackground > qAd && qFastThermal <= qAd),
+    stratified: Boolean(direct.stratified),
     suppressionYears: diffusionYears,
     coreHeatingK: direct.deltaT || 0,
+    qDeepWm2: direct.qDeepWm2 || 0,
+    mantleFluxFraction: direct.mantleFluxFraction || 0,
+    magneticReynolds: direct.magneticReynolds || 0,
     stirring: Boolean(direct.stirring),
     spinRatio: direct.spinRatio || 0,
     momentBackgroundAm2: momentBackground,
     momentSlowAm2: momentSlow,
     momentStirAm2: momentStir,
     momentFastThermalAm2: momentFastThermal,
-    momentAm2: bestMoment,
+    momentAm2: momentGeodynamo,
+    geodynamoOn: geodynamo.on,
+    geodynamoPathway: geodynamo.pathway,
+    geodynamoOnsetYears: geodynamo.onsetYears,
+    geodynamoDurationYears: geodynamo.durationYears,
     backgroundProtective: backgroundOn,
     slowProtective: slowOn,
     fastProtective: fastOn,
@@ -455,7 +496,7 @@ export function evaluateCore(p, pathway = {}) {
     onsetYears,
     durationYears,
     pathway: which,
-    retention: gate(bestMoment),
+    retention: gate(momentGeodynamo > 0 ? momentGeodynamo : bestMoment),
     earth: gate(p.earthMomentAm2),
   };
 }
@@ -588,7 +629,25 @@ export function assessGlobal(faults, p, options = {}) {
         transientDiameterM: source.transientM,
       });
       if (dug) excavated = true;
-      if (staticAllowed && !dug) {
+      if (!dug && source.loadModel === "basin") {
+        // A thin-shell cap, the same shape this model already uses for Hellas
+        // and Utopia. A half-space point load is not a global solution, which
+        // is why the point load was cut off. The cap is not cut off.
+        const cap = Math.min((source.finalM / 2) / working.planetRadiusM, 1.2);
+        const radial = capLoadStress(
+          (angular * Math.PI) / 180,
+          cap,
+          source.excavationPressurePa,
+          working.support === "flexural" ? "flexural" : "isostatic",
+        );
+        const tensor = horizontalPrincipalTensor(radial.sigmaRadialPa, radial.sigmaHoopPa, east, north);
+        dStatic = deltaCfsFromCompressionTensor(tensor, {
+          dipDeg: dip,
+          dipAzimuthDeg: azimuthOf(fault, working),
+          kinematics: fault.kinematics,
+          mu: background.mu,
+        }).deltaCfs;
+      } else if (staticAllowed && !dug) {
         const field = boussinesq({
           forceDownN: source.forceDownN,
           radiusM: evalR,
@@ -768,9 +827,21 @@ export function assessGlobal(faults, p, options = {}) {
     eclogiteFraction: working.eclogiteFraction,
     eclogiteDensity: working.eclogiteDensity,
   });
+  let impactCompressionPa = 0;
+  if (includeImpact && source.loadModel === "basin") {
+    const cap = Math.min((source.finalM / 2) / working.planetRadiusM, 1.2);
+    const separation = angularSeparationDeg(working.lon, working.lat, centroidLon, centroidLat, working.planetRadiusM);
+    const radial = capLoadStress(
+      (separation * Math.PI) / 180,
+      cap,
+      source.excavationPressurePa,
+      working.support === "flexural" ? "flexural" : "isostatic",
+    );
+    impactCompressionPa = Math.max(0, radial.sigmaRadialPa, radial.sigmaHoopPa);
+  }
   const subduction = subductionIndex({
     tharsisCompressionPa: zoneShell.tharsisCompressionPa,
-    basinDrivingPa: zoneShell.basinCompressionPa,
+    basinDrivingPa: zoneShell.basinCompressionPa + impactCompressionPa,
     plumeEnergyJ: includeImpact ? working.plumeFraction * source.coupledJ : 0,
     planetRadiusM: working.planetRadiusM,
     lithosphereThicknessM: hLith,

@@ -10,7 +10,9 @@ import {
   alongStrikeExtentM,
   antipodalGain,
   capLoadStress,
+  chooseGeodynamo,
   classifyOutcome,
+  impactThermalPulse,
   clusterFaults,
   interpolateOffline,
   magnetopauseRadiusM,
@@ -476,6 +478,109 @@ test("ductile continuation applies only once failure reaches the BDT", () => {
   assert.equal(blocked.weakZone.ductileM, 0);
   assert.equal(blocked.weakZone.ductileBlockedByMoho, true);
   assert.ok(blocked.weakZone.depthM <= 20e3 + 1);
+});
+
+test("outer-core shock stratifies only past 1 K, and deep heat is the later flux", () => {
+  const quiet = impactThermalPulse({
+    coupledEnergyJ: 1e22,
+    coreHeatFraction: 0.01,
+    mantleHeatFraction: 0.1,
+    coreRadiusM: 1650e3,
+    coreDensity: 6000,
+    coreSpecificHeat: 850,
+    coreConductivity: 40,
+    heatedLayerM: 100e3,
+  });
+  assert.equal(quiet.stratified, false);
+  assert.ok(quiet.shellDeltaTK < 1);
+  assert.ok(quiet.mantleFluxFraction < 0.001);
+
+  const basin = impactThermalPulse({
+    coupledEnergyJ: 2e28,
+    coreHeatFraction: 0.01,
+    mantleHeatFraction: 0.1,
+    coreRadiusM: 1650e3,
+    coreDensity: 6000,
+    coreSpecificHeat: 850,
+    coreConductivity: 40,
+    heatedLayerM: 100e3,
+  });
+  assert.equal(basin.stratified, true);
+  assert.ok(basin.shellDeltaTK >= 1);
+  assert.ok(basin.qDeepWm2 > 0);
+  assert.ok(basin.qDeepWm2 < basin.qShellWm2);
+  assert.ok(basin.diffusionYears > 1e6 && basin.diffusionYears < 1e9);
+});
+
+test("a stratified impact delays a live background dynamo instead of erasing the budget", () => {
+  const delayed = chooseGeodynamo({
+    includeImpact: true,
+    qBackgroundWm2: 0.08,
+    qAdWm2: 0.003,
+    stratified: true,
+    recoveryYears: 4e7,
+    qDeepWm2: 0.001,
+    stirring: false,
+  });
+  assert.equal(delayed.on, true);
+  assert.equal(delayed.pathway, "background");
+  assert.ok(delayed.onsetYears > 1e6);
+
+  const stirred = chooseGeodynamo({
+    includeImpact: true,
+    qBackgroundWm2: 0.001,
+    qAdWm2: 0.003,
+    stratified: false,
+    recoveryYears: 4e7,
+    qDeepWm2: 0,
+    stirring: true,
+    spinDurationYears: 1e4,
+  });
+  assert.equal(stirred.pathway, "fast-stir");
+  assert.equal(stirred.onsetYears, 0);
+
+  const pulse = chooseGeodynamo({
+    includeImpact: true,
+    qBackgroundWm2: 0.001,
+    qAdWm2: 0.003,
+    stratified: true,
+    recoveryYears: 4e7,
+    qDeepWm2: 0.01,
+    stirring: false,
+  });
+  assert.equal(pulse.pathway, "fast-thermal");
+  assert.equal(pulse.onsetYears, 4e7);
+
+  const dead = chooseGeodynamo({
+    includeImpact: true,
+    qBackgroundWm2: 0.001,
+    qAdWm2: 0.003,
+    stratified: true,
+    recoveryYears: 4e7,
+    qDeepWm2: 0.0001,
+    stirring: false,
+    subductionInitiates: false,
+  });
+  assert.equal(dead.on, false);
+  assert.equal(dead.pathway, "none");
+});
+
+test("a 100 km impactor is a valid basin cap, and a 1 km impactor stays a point", () => {
+  const faults = prepareFaults([line("near", 2, 0), line("far", 40, 0)]);
+  const small = assessGlobal(faults, params({ diameterM: 1000, mantleHeatFraction: 0.1 }), { detail: false });
+  assert.equal(small.source.loadModel, "point");
+  assert.equal(small.source.loadValid, true);
+  const basin = assessGlobal(faults, params({
+    diameterM: 100_000,
+    velocityMs: 10_000,
+    angleDeg: 45,
+    mantleHeatFraction: 0.1,
+    coreHeatFraction: 0.01,
+  }), { detail: false });
+  assert.equal(basin.source.loadModel, "basin");
+  assert.equal(basin.source.loadValid, true);
+  assert.ok(basin.source.finalM > 100_000);
+  assert.ok(basin.source.finalM < 3_300_000);
 });
 
 test("the shipped global catalog is real SIM 3292 lines, not an empty placeholder", () => {

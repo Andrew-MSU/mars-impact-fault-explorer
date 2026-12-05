@@ -1,7 +1,7 @@
 import catalog from "../data/parameters.json";
 import references from "../data/references.json";
 import regionFile from "../data/regions.json";
-import { MARS_GRAVITY, azimuthDeg, destinationPoint, haversineM } from "./model/physics.js";
+import { MARS_GRAVITY, azimuthDeg, destinationPoint, excavationLoadModel, finalCraterDiameterM, haversineM, transientCraterDiameterM } from "./model/physics.js";
 import {
   DEFAULT_DIP_SOURCE,
   DIP_CAVEAT,
@@ -27,7 +27,7 @@ const YEAR_S = 365.25 * 24 * 3600;
 const ANORTHITE = { n: 3, A: 398 };
 
 const AUX = {
-  diameter_m: { name: "Impactor diameter", value: 1000, min: 30, max: 400000, units: "m", log: true, source: "Scenario input. Not in the spreadsheet. The regime map and the smallest-protective search use the same 1–400 km range. Values above 80 km are outside the point-load model's validity: an 80 km impactor is already about Mw 11–12 with a crater of order 1000 km." },
+  diameter_m: { name: "Impactor diameter", value: 1000, min: 30, max: 400000, units: "m", log: true, source: "Scenario input. Not in the spreadsheet. Below 80 km the missing mass is a point load. From 80 km up to an Utopia-sized crater (3300 km) and a 600 km impactor, it is a basin-scale disk or cap. Larger than that is outside this model: the load still runs, and the page says so." },
   velocity_m_s: { name: "Impact velocity", value: 10000, min: 5000, max: 25000, units: "m/s", source: "Scenario input. The slider runs from 5 to 25 km/s. Typical Mars impact speeds are several km/s up to about 20 km/s; 20–25 km/s is the high end of that range." },
   density_impactor: { name: "Impactor density", value: 3000, min: 500, max: 8000, units: "kg/m³", source: "Scenario input. 3000 is a stony body; irons are near 8000 and cometary ice near 500." },
   angle_deg: { name: "Impact angle from horizontal", value: 45, min: 10, max: 90, units: "degrees", source: "Scenario input. 90° is vertical. 45° is the most probable impact angle." },
@@ -130,7 +130,7 @@ app.innerHTML = `
     <p>The question is what kind of impact it takes to generate a protective Martian geodynamo, on whatever timescale the physics produces. One impact has two pathways.</p>
     <ol>
       <li><strong>Slow, structural.</strong> Faults cascade, link into a weak zone, and may start subduction. Cold lithosphere reaches the core-mantle boundary, core heat flow rises, and a dynamo can turn on.</li>
-      <li><strong>Fast, core-direct.</strong> The impact changes the spin and stirs the liquid core (the mechanism in Le Bars et al. 2011 for the Moon). Heating the core top can instead suppress a dynamo (Roberts et al. 2009).</li>
+      <li><strong>Fast, core-direct.</strong> The impact changes the spin and can stir the liquid core (Le Bars et al. 2011). Shock heat in the outer core can stratify it and pause a thermal dynamo until that heat conducts away (Arkani-Hamed &amp; Olson 2010). Deeper core heat can raise the CMB flux afterward (Monteux &amp; Arkani-Hamed 2014). A hot mantle changes that flux only a little at basin scale (Roberts et al. 2009 is the larger-impact version of the same idea).</li>
     </ol>
     <p>The engineered comparison is an artificial magnetic shield at Mars–Sun L1 (Green et al. 2017). That concept stands the solar wind off upstream of the planet. This page does not turn their 1–2 T source into a planetary dipole. It is a different geometry.</p>
     <p>A field counts as protective only for atmosphere retention: the magnetopause stays above the upper atmosphere at nominal and storm solar-wind pressure, and the moment is past the cusp-escape peak in Gunell et al. (2018), where a weak field can increase loss. Earth's moment is a comparison only. In that paper, escape past the peak falls back toward the unmagnetized rate rather than to zero.</p>
@@ -530,6 +530,14 @@ function computeGlobal(heavy) {
     : interpolateOffline(offlineCatalog, {
         impactor_diameter_m: state.aux.diameter_m,
         water_fraction: state.aux.water_fraction,
+        velocity_m_s: state.aux.velocity_m_s,
+        angle_deg: state.aux.angle_deg,
+        radio_scale: state.aux.radio_scale,
+        beta_dynamo: state.aux.beta_dynamo,
+        spin_threshold: state.aux.spin_threshold,
+        core_heat_fraction: state.aux.core_heat_fraction,
+        mantle_heat_fraction: state.aux.mantle_heat_fraction,
+        core_preset_code: params.innerRadiusM > 0 ? 2 : params.coreRadiusM > 1.7e6 ? 1 : 0,
       });
   latest = { mode: "global", result, dry, wet, map, smallest, params };
   renderGlobalResults(document.querySelector("#results"), {
@@ -865,9 +873,14 @@ function onsetText(onset, onsetStatic, regimeName) {
 }
 
 function extremeBanner(source, diameterM) {
-  const extreme = diameterM >= 80000 || source.finalM >= 1e6 || source.magnitude >= 11;
-  if (!extreme) return "";
-  return `<p class="banner">Beyond model validity. At 80 km the impactor is already about Mw 11–12 with a crater of order 1000 km. This case is Mw ${source.magnitude.toFixed(1)} and a ${(source.finalM / 1000).toFixed(0)} km crater. The point-load and seismic-efficiency calculation still runs; it is not a prediction.</p>`;
+  const load = source.loadModel
+    ? { model: source.loadModel, valid: source.loadValid !== false, reason: source.loadReason }
+    : excavationLoadModel(diameterM, source.finalM);
+  if (load.model === "basin" && load.valid) {
+    return `<p class="meta">Basin-scale load. The missing mass is spread over the ${(source.finalM / 1000).toFixed(0)} km crater, so this case is inside the model. Utopia (3300 km) and a 600 km impactor are the limits.</p>`;
+  }
+  if (load.valid) return "";
+  return `<p class="banner">Beyond model validity. ${load.reason} This case is Mw ${source.magnitude.toFixed(1)} and a ${(source.finalM / 1000).toFixed(0)} km crater. The load still runs; it is not a prediction.</p>`;
 }
 
 function buildControls() {
@@ -1012,10 +1025,10 @@ function appendGlobalControls(host) {
   ]));
   host.append(core);
 
-  const fast = group("Fast core pathway", "Spin stirring can turn a dynamo on. Core-top heating can turn a thermal dynamo off. Both fractions are assumptions.", "", false);
+  const fast = group("Fast core pathway", "Spin stirring can turn a dynamo on. Shock heat in the outer core can stratify it and turn a thermal dynamo off until that heat conducts away. Deep core heat and a hot mantle change the CMB flux the other way. The fractions are assumptions.", "", false);
   fast.classList.add("global-only");
   fast.append(auxBlock([
-    "spin_coupling", "spin_threshold", "ohmic_fraction", "spin_duration_yr", "core_heat_fraction", "heated_layer_km",
+    "spin_coupling", "spin_threshold", "ohmic_fraction", "spin_duration_yr", "core_heat_fraction", "mantle_heat_fraction", "heated_layer_km",
     "mars_mass_kg", "moi_factor", "sol_seconds",
   ]));
   host.append(fast);
@@ -1300,7 +1313,15 @@ function reflect(row, spec, log) {
   number.max = String(spec.max);
   number.step = spec.step ? String(spec.step) : (spec.log ? "any" : String(linearStep(spec)));
   row.querySelector("[data-readout]").textContent = withUnits(value, spec.units);
-  row.classList.toggle("extreme", row.dataset.aux === "diameter_m" && value >= 80000);
+  const craterM = finalCraterDiameterM(transientCraterDiameterM({
+    diameterM: state.aux.diameter_m,
+    velocityMs: state.aux.velocity_m_s,
+    densityImpactor: state.aux.density_impactor,
+    densityTarget: state.values.rho_crust,
+    gravity: MARS_GRAVITY,
+    angleDeg: state.aux.angle_deg,
+  }));
+  row.classList.toggle("extreme", row.dataset.aux === "diameter_m" && !excavationLoadModel(state.aux.diameter_m, craterM).valid);
 }
 
 function fromSlider(t, spec, log) {
